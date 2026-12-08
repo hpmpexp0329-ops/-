@@ -1,6 +1,8 @@
 package com.example.service
 
 import android.graphics.Bitmap
+import android.content.Context
+import kotlin.math.abs
 import com.example.data.local.AgentBrainEntity
 import com.example.data.local.CustomObjectProfileEntity
 import com.example.data.local.WeaponStatEntity
@@ -28,7 +30,8 @@ class LiveAutomationCoordinator(
     private val visionAnalyzer: ScreenVisionAnalyzer,
     private val predictor: ProjectileTrackerAndPredictor,
     private val rlAgent: TacticalRLAgent,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    context: Context
 ) {
     private val _telemetry = MutableStateFlow(LiveTelemetryState())
     val telemetry: StateFlow<LiveTelemetryState> = _telemetry.asStateFlow()
@@ -53,6 +56,76 @@ class LiveAutomationCoordinator(
     private var lastRetryTapMs = 0L
     private var liveRunStartMs = 0L
     private var lastFrameTickMs = 0L
+
+    private val demoPrefs = context.getSharedPreferences("manual_demos_v1", Context.MODE_PRIVATE)
+    @Volatile private var observing = false
+    private var previousDemoPos: Vec2? = null
+    private var previousDemoFeatures: FloatArray? = null
+    private var previousDemoTime = 0L
+    private var demoCount = demoPrefs.getInt("count", 0)
+    private val demoVotes = FloatArray(27) { demoPrefs.getFloat("vote_$it", 0f) }
+
+    fun isObserving(): Boolean = observing
+
+    fun toggleObservation(): Boolean {
+        if (observing) {
+            observing = false
+            previousDemoPos = null
+            previousDemoFeatures = null
+            appendLog("모방 관찰 종료 · 누적 ${demoCount}개 이동 표본")
+            return false
+        }
+        if (!_telemetry.value.mediaProjectionActive) {
+            appendLog("화면 캡처를 먼저 시작하세요")
+            return false
+        }
+        pauseLiveAutomation()
+        previousDemoPos = null
+        previousDemoFeatures = null
+        lastPlayerPos = null
+        observing = true
+        appendLog("모방 관찰 시작 · 직접 게임을 조작하세요")
+        return true
+    }
+
+    // Nine relative threat sectors; three observed horizontal actions per sector.
+    private fun features(pos: Vec2, threats: List<Vec2>): FloatArray {
+        val near = threats.minByOrNull { (it - pos).length() }
+        val delta = near?.minus(pos)
+        val sector = if (delta == null || delta.length() > 0.25f) 8 else {
+            val a = kotlin.math.atan2(delta.y, delta.x)
+            (((a + kotlin.math.PI) / (kotlin.math.PI / 4)).toInt()).coerceIn(0, 7)
+        }
+        return FloatArray(9) { if (it == sector) 1f else 0f }
+    }
+
+    private fun observeMovement(pos: Vec2?, scene: FloatArray?, now: Long) {
+        if (pos == null || scene == null) {
+            previousDemoPos = null
+            previousDemoFeatures = null
+            return
+        }
+        val old = previousDemoPos
+        val oldScene = previousDemoFeatures
+        val dt = now - previousDemoTime
+        if (old != null && oldScene != null && dt in 60L..350L) {
+            val move = pos - old
+            if (move.length() < 0.12f && abs(move.y) < 0.05f) {
+                val action = if (move.x < -0.008f) 0 else if (move.x > 0.008f) 2 else 1
+                val sector = oldScene.indexOfFirst { it > 0f }
+                if (sector >= 0) {
+                    val i = sector * 3 + action
+                    demoVotes[i] += 1f
+                    demoCount++
+                    if (demoCount % 20 == 0) appendLog("모방 표본 ${demoCount}개")
+                    demoPrefs.edit().putFloat("vote_$i", demoVotes[i]).putInt("count", demoCount).apply()
+                }
+            }
+        }
+        previousDemoPos = pos
+        previousDemoFeatures = scene
+        previousDemoTime = now
+    }
 
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
@@ -100,6 +173,7 @@ class LiveAutomationCoordinator(
     }
 
     fun onMediaProjectionStopped() {
+        observing = false
         stopCaptureServiceCallback = null
         _telemetry.update { state ->
             val nextRun = if (state.runState == AgentRunState.EMERGENCY_STOPPED) {
@@ -117,6 +191,7 @@ class LiveAutomationCoordinator(
     }
 
     fun startLiveAutomation(): Boolean {
+        observing = false
         val state = _telemetry.value
         if (!state.accessibilityConnected || !state.mediaProjectionActive) {
             appendLog("시작 실패: 접근성 서비스와 화면 캡처 권한을 모두 허용하세요")
@@ -153,6 +228,7 @@ class LiveAutomationCoordinator(
     }
 
     fun emergencyStop(reason: String = "사용자 긴급 중지 요청") {
+        observing = false
         accessibilityService?.cancelAllGestures()
         val state = _telemetry.value
         val elapsedSec = if (liveRunStartMs > 0L) {
@@ -198,7 +274,7 @@ class LiveAutomationCoordinator(
         lastFrameTickMs = now
         val instFps = (1000f / dtMs.toFloat()).coerceIn(1f, 60f)
 
-        val profiles = cachedProfiles
+        val profiles = cachedProfiles.filter { it.roleName != "XP_LOOT" }
         val raw = visionAnalyzer.analyzeBitmap(bitmap, profiles, lastPlayerPos)
         val playerCenter = raw.player?.center ?: lastPlayerPos ?: Vec2(0.5f, 0.82f)
         if (raw.player != null) {
@@ -206,15 +282,29 @@ class LiveAutomationCoordinator(
         }
 
         val trackedProjectiles = predictor.updateTracks(raw.projectiles, now)
-        val decision = predictor.decideTacticalMove(
+        val baseDecision = predictor.decideTacticalMove(
             playerPos = playerCenter,
             playerRadius = 0.025f,
             projectiles = trackedProjectiles,
             enemies = raw.enemies.map { it.center },
-            loot = raw.loot.map { it.center },
+            loot = emptyList(),
             brain = cachedBrain.copy(aggroWeight = 0f, lootWeight = 0f, dodgeWeight = 2.8f, kiteWeight = 2.0f),
             playerSpeedNorm = 0.34f
         )
+
+        val scene = raw.player?.let { features(it.center, raw.enemies.map { e -> e.center } + trackedProjectiles.map { p -> p.position }) }
+        if (observing) observeMovement(if (raw.levelUpModalDetected || raw.retryButtonDetected) null else raw.player?.center, scene, now)
+        val horizontal = baseDecision.candidateScores.filter { abs(it.first.y) < 0.01f }
+        val best = horizontal.maxByOrNull { it.second }
+        val sector = scene?.indexOfFirst { it > 0f } ?: -1
+        val selected = if (best != null && sector >= 0 && !baseDecision.panicDodgeActive) {
+            horizontal.filter { it.second >= best.second - 0.25f }.maxByOrNull {
+                val action = if (it.first.x < -0.1f) 0 else if (it.first.x > 0.1f) 2 else 1
+                val n = demoVotes[sector * 3] + demoVotes[sector * 3 + 1] + demoVotes[sector * 3 + 2]
+                it.second + if (n >= 20f) 0.2f * demoVotes[sector * 3 + action] / n else 0f
+            } ?: best
+        } else best
+        val decision = if (selected != null) baseDecision.copy(moveDirection = selected.first, safetyScore = selected.second) else baseDecision
 
         val frameResult = VisionFrameResult(
             timestampMs = now,
@@ -224,7 +314,7 @@ class LiveAutomationCoordinator(
             playerPos = raw.player?.center,
             enemies = raw.enemies,
             projectiles = trackedProjectiles,
-            loot = raw.loot,
+            loot = emptyList(),
             levelUpDetected = raw.levelUpModalDetected,
             retryDetected = raw.retryButtonDetected,
             decision = decision
@@ -241,7 +331,7 @@ class LiveAutomationCoordinator(
         var addLvl = 0
         var addRetry = 0
 
-        if (currentState.runState == AgentRunState.RUNNING_LIVE) {
+        if (!observing && currentState.runState == AgentRunState.RUNNING_LIVE) {
             val cfg = _config.value
             val svc = accessibilityService
 
