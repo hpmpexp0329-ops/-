@@ -31,7 +31,7 @@ class LiveAutomationCoordinator(
     private val predictor: ProjectileTrackerAndPredictor,
     private val rlAgent: TacticalRLAgent,
     private val scope: CoroutineScope,
-    context: Context
+    private val context: Context
 ) {
     private val _telemetry = MutableStateFlow(LiveTelemetryState())
     val telemetry: StateFlow<LiveTelemetryState> = _telemetry.asStateFlow()
@@ -64,6 +64,68 @@ class LiveAutomationCoordinator(
     private var previousDemoTime = 0L
     private var demoCount = demoPrefs.getInt("count", 0)
     private val demoVotes = FloatArray(153) { demoPrefs.getFloat("vote_$it", 0f) }
+
+    @Volatile private var debugRequested = false
+    fun requestDebugSnapshot() {
+        if (!_telemetry.value.mediaProjectionActive) {
+            appendLog("화면 캡처를 먼저 시작하세요")
+            return
+        }
+        debugRequested = true
+    }
+
+    private fun saveDebugSnapshot(bitmap: Bitmap, frame: VisionFrameResult) {
+        val copy = bitmap.copy(Bitmap.Config.ARGB_8888, true) ?: return
+        val canvas = android.graphics.Canvas(copy)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+        val w = copy.width.toFloat()
+        val h = copy.height.toFloat()
+        fun mark(pos: Vec2, radius: Float, color: Int) {
+            paint.color = color
+            canvas.drawCircle(pos.x*w, pos.y*h, (radius*w).coerceAtLeast(5f), paint)
+        }
+        frame.enemies.forEach { mark(it.center,it.radius,android.graphics.Color.RED) }
+        frame.projectiles.forEach {
+            mark(it.position,it.radius,android.graphics.Color.YELLOW)
+            paint.color=android.graphics.Color.YELLOW
+            val end=it.predictedPositionAt(0.25f)
+            canvas.drawLine(it.position.x*w,it.position.y*h,end.x*w,end.y*h,paint)
+        }
+        frame.playerPos?.let {
+            mark(it,0.04f,android.graphics.Color.GREEN)
+            paint.color=android.graphics.Color.CYAN
+            val end=it+frame.decision.moveDirection*0.12f
+            canvas.drawLine(it.x*w,it.y*h,end.x*w,end.y*h,paint)
+        }
+        paint.style=android.graphics.Paint.Style.FILL
+        paint.textSize=18f
+        paint.color=android.graphics.Color.WHITE
+        canvas.drawText("P:${if(frame.playerPos!=null) 1 else 0} E:${frame.enemies.size} B:${frame.projectiles.size}",10f,h*0.12f,paint)
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val filename="ApexDebug_${System.currentTimeMillis()}.png"
+                if(android.os.Build.VERSION.SDK_INT >= 29) {
+                    val values=android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,filename)
+                        put(android.provider.MediaStore.Images.Media.MIME_TYPE,"image/png")
+                        put(android.provider.MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ApexPilot")
+                    }
+                    val uri=context.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values)
+                        ?: error("image insert failed")
+                    context.contentResolver.openOutputStream(uri)?.use { copy.compress(Bitmap.CompressFormat.PNG,100,it) }
+                        ?: error("image stream failed")
+                } else {
+                    val dir=context.getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES) ?: context.filesDir
+                    java.io.File(dir,filename).outputStream().use { copy.compress(Bitmap.CompressFormat.PNG,100,it) }
+                }
+                appendLog("디버그 이미지 저장 완료")
+            } catch(e: Exception) { appendLog("디버그 이미지 저장 실패: ${e.message}") }
+            finally { copy.recycle() }
+        }
+    }
 
     fun isObserving(): Boolean = observing
 
@@ -329,6 +391,10 @@ class LiveAutomationCoordinator(
             decision = decision
         )
 
+        if (debugRequested) {
+            debugRequested = false
+            saveDebugSnapshot(bitmap, frameResult)
+        }
         val currentState = _telemetry.value
         val activeSec = if (currentState.runState == AgentRunState.RUNNING_LIVE && liveRunStartMs > 0L) {
             (now - liveRunStartMs) / 1000f
