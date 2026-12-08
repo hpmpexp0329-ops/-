@@ -171,7 +171,10 @@ class ProjectileTrackerAndPredictor {
         enemies: List<Vec2>,
         loot: List<Vec2>,
         brain: AgentBrainEntity,
-        playerSpeedNorm: Float = 0.34f
+        playerSpeedNorm: Float = 0.34f,
+        arenaLeft: Float = 0f,
+        arenaRight: Float = 1f,
+        enemyRadii: List<Float> = emptyList()
     ): TacticalDecision {
         val currentCollisions = predictCollisions(playerPos, playerRadius, projectiles, horizonSec = 1.35f)
         val minTtc = currentCollisions.minOfOrNull { it.timeToCollisionSec } ?: 9.9f
@@ -181,7 +184,7 @@ class ProjectileTrackerAndPredictor {
         var bestScore = -Float.MAX_VALUE
         val candidateScores = ArrayList<Pair<Vec2, Float>>(candidateDirections.size)
 
-        val lookaheadSteps = floatArrayOf(0.18f, 0.38f, 0.65f)
+        val lookaheadSteps = floatArrayOf(0.04f, 0.09f, 0.15f, 0.23f, 0.34f, 0.48f, 0.65f)
         val nearestEnemy = enemies.minByOrNull { (it - playerPos).length() }
         val nearestLoot = loot.minByOrNull { (it - playerPos).length() }
 
@@ -190,18 +193,18 @@ class ProjectileTrackerAndPredictor {
 
             // 1. Arena boundary repulsion (avoid getting trapped in corners/status bars)
             val testEnd = playerPos + dir * (playerSpeedNorm * 0.45f)
-            val marginX = min(testEnd.x, 1f - testEnd.x)
+            val marginX = min(testEnd.x - arenaLeft, arenaRight - testEnd.x)
             val marginY = min(testEnd.y - 0.08f, 0.90f - testEnd.y)
             if (marginX < 0.06f) score -= (0.06f - marginX) * 45f
             if (marginY < 0.06f) score -= (0.06f - marginY) * 45f
-            if (testEnd.x !in 0.03f..0.97f || testEnd.y !in 0.09f..0.91f) {
+            if (testEnd.x !in (arenaLeft + 0.025f)..(arenaRight - 0.025f) || testEnd.y !in 0.09f..0.91f) {
                 score -= 60f
             }
 
             // 2. Swept projectile collision avoidance over multiple time steps
             for (dt in lookaheadSteps) {
                 val futurePlayer = Vec2(
-                    (playerPos.x + dir.x * playerSpeedNorm * dt).coerceIn(0.04f, 0.96f),
+                    (playerPos.x + dir.x * playerSpeedNorm * dt).coerceIn(arenaLeft + 0.025f, arenaRight - 0.025f),
                     (playerPos.y + dir.y * playerSpeedNorm * dt).coerceIn(0.10f, 0.90f)
                 )
                 for (proj in projectiles) {
@@ -219,13 +222,17 @@ class ProjectileTrackerAndPredictor {
             }
 
             // 3. Enemy spacing / optimal kiting ring (ideal range ~ 0.25..0.34)
-            for (enemyPos in enemies) {
-                val futurePlayer = playerPos + dir * (playerSpeedNorm * 0.30f)
-                val distToEnemy = (enemyPos - futurePlayer).length()
-                if (distToEnemy < 0.14f) {
-                    score -= ((0.14f - distToEnemy) / 0.14f) * 28f * brain.kiteWeight
-                } else if (distToEnemy in 0.20f..0.38f) {
-                    score += 2.2f * brain.aggroWeight
+            for ((index, enemyPos) in enemies.withIndex()) {
+                val enemyRadius = enemyRadii.getOrElse(index) { 0.045f }
+                val safeR = playerRadius + enemyRadius + 0.045f
+                val currentDist = (enemyPos - playerPos).length()
+                for (dt in floatArrayOf(0.05f, 0.15f, 0.30f, 0.45f)) {
+                    val futurePlayer = playerPos + dir * (playerSpeedNorm * dt)
+                    val dist = (enemyPos - futurePlayer).length()
+                    if (dist < safeR) {
+                        score -= (1f - dist / safeR) * 125f * brain.kiteWeight
+                        if (dist < currentDist) score -= 35f
+                    }
                 }
             }
             if (nearestEnemy != null && !panicActive) {
@@ -246,8 +253,8 @@ class ProjectileTrackerAndPredictor {
             }
 
             // 5. Mild center-bias to prevent hugging edges unnecessarily
-            val centerDist = (testEnd - Vec2(0.5f, 0.52f)).length()
-            score -= centerDist * 2.4f
+            val centerDist = (testEnd - Vec2((arenaLeft + arenaRight) / 2f, 0.76f)).length()
+            score -= centerDist * 0.65f
 
             // Slight stability bonus for holding if totally safe
             if (dir.x == 0f && dir.y == 0f && currentCollisions.isEmpty()) {
