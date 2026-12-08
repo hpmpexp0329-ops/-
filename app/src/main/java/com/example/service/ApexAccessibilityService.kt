@@ -219,6 +219,16 @@ class ApexAccessibilityService : AccessibilityService() {
             setOnClickListener { coordinator.requestDebugSnapshot() }
         }
         container.addView(debugBtn)
+        val trainBtn = Button(this).apply {
+            text = "반복 학습"
+            textSize = 10f
+            isAllCaps = false
+            setOnClickListener {
+                coordinator.appendLog(coordinator.visualStatus())
+                coordinator.trainVisualPolicy()
+            }
+        }
+        container.addView(trainBtn)
         val spacer = View(this).apply {
             layoutParams = LinearLayout.LayoutParams((6 * density).toInt(), 1)
         }
