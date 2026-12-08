@@ -18,7 +18,9 @@ data class RawVisionDetections(
     val loot: List<DetectedObject>,
     val levelUpModalDetected: Boolean,
     val retryButtonDetected: Boolean,
-    val analysisTimeMs: Long
+    val analysisTimeMs: Long,
+    val arenaLeft: Float = 0f,
+    val arenaRight: Float = 1f
 )
 
 data class SampledHsvColor(
@@ -35,7 +37,7 @@ data class SampledHsvColor(
 class ScreenVisionAnalyzer {
 
     // Downsampled analysis grid dimensions (aspect-preserved around ~128px width)
-    private val targetGridWidth = 128
+    private val targetGridWidth = 384
 
     fun analyzeBitmap(
         bitmap: Bitmap,
@@ -45,7 +47,7 @@ class ScreenVisionAnalyzer {
         val startNs = System.nanoTime()
         val srcW = bitmap.width
         val srcH = bitmap.height
-        if (srcW <= 0 || srcH <= 0 || profiles.isEmpty()) {
+        if (srcW <= 0 || srcH <= 0) {
             return RawVisionDetections(null, emptyList(), emptyList(), emptyList(), false, false, 0L)
         }
 
@@ -63,15 +65,148 @@ class ScreenVisionAnalyzer {
             scaled.recycle()
         }
 
-        return analyzePixels(
-            pixels = pixels,
-            gridW = gridW,
-            gridH = gridH,
-            srcWidth = srcW,
-            profiles = profiles,
-            previousPlayerPos = previousPlayerPos,
-            startNs = startNs
-        )
+        return analyzeGamePixels(pixels, gridW, gridH, previousPlayerPos, startNs)
+    }
+
+    // Game-specific detector: player health bar + red/gold hull, enemy color
+    // components and red/pink luminous bullets. Coordinates remain full-screen.
+    private fun analyzeGamePixels(p: IntArray, w: Int, h: Int, previous: Vec2?, start: Long): RawVisionDetections {
+        fun r(i: Int) = (p[i] ushr 16) and 255
+        fun g(i: Int) = (p[i] ushr 8) and 255
+        fun b(i: Int) = p[i] and 255
+        fun greenBar(i: Int) = g(i) > 185 && r(i) < 85 && b(i) in 75..215 && g(i) > b(i) + 25
+        fun gold(i: Int) = r(i) > 175 && g(i) > 105 && b(i) < 100 && r(i) > g(i) + 12
+        fun hull(i: Int) = r(i) > 155 && r(i) > g(i) * 1.45f && r(i) > b(i) * 1.25f
+        fun bullet(i: Int) = r(i) > 210 && r(i) > g(i) * 1.65f && (b(i) > 65 || g(i) < 85)
+        fun enemy(i: Int) = (r(i) > 125 && b(i) > 125 && r(i) > g(i) * 1.7f && b(i) > g(i) * 1.6f) ||
+            (g(i) > 105 && g(i) > r(i) * 1.18f && g(i) > b(i) * 1.45f && !greenBar(i)) ||
+            (g(i) > 130 && r(i) > 95 && b(i) < 85 && g(i) > b(i) * 1.8f)
+
+        // Find letterbox edges from dark vertical strips, excluding occasional UI.
+        fun activeColumn(x: Int): Boolean {
+            var n = 0
+            for (y in h / 8 until h * 7 / 8 step 3) {
+                val i = y * w + x
+                if (max(r(i), max(g(i), b(i))) > 48) n++
+            }
+            return n > h / 14
+        }
+        var left = 0
+        var right = w - 1
+        while (left < w / 3 && !activeColumn(left)) left++
+        while (right > w * 2 / 3 && !activeColumn(right)) right--
+        // Ignore thin colored borders; detect a dark band immediately inside them.
+        if (left < 4 && w > 40 && !activeColumn(w / 16)) {
+            left = w / 16
+            while (left < w / 3 && !activeColumn(left)) left++
+        }
+        if (right > w - 5 && w > 40 && !activeColumn(w * 15 / 16)) {
+            right = w * 15 / 16
+            while (right > w * 2 / 3 && !activeColumn(right)) right--
+        }
+        val aw = (right - left + 1).coerceAtLeast(1)
+        val top = (h * 0.11f).toInt()
+        val bottom = (h * 0.97f).toInt()
+        data class Blob(val x: Float, val y: Float, val count: Int, val width: Int, val height: Int)
+        fun blobs(mask: (Int) -> Boolean): List<Blob> {
+            val labels = BooleanArray(p.size)
+            for (y in top until bottom) for (x in left..right) {
+                val i = y * w + x
+                labels[i] = mask(i)
+            }
+            val q = IntArray(p.size)
+            val result = ArrayList<Blob>()
+            for (y in top until bottom) for (x in left..right) {
+                val i = y * w + x
+                if (!labels[i]) continue
+                labels[i] = false
+                q[0] = i
+                var head = 0
+                var tail = 1
+                var sx = 0f
+                var sy = 0f
+                var x0 = x; var x1 = x; var y0 = y; var y1 = y
+                while (head < tail) {
+                    val k = q[head++]
+                    val xx = k % w; val yy = k / w
+                    sx += xx; sy += yy
+                    x0 = min(x0, xx); x1 = max(x1, xx); y0 = min(y0, yy); y1 = max(y1, yy)
+                    for (dy in -1..1) for (dx in -1..1) {
+                        if (dx == 0 && dy == 0) continue
+                        val nx = xx + dx; val ny = yy + dy
+                        if (nx !in left..right || ny !in top until bottom) continue
+                        val j = ny * w + nx
+                        if (labels[j]) { labels[j] = false; q[tail++] = j }
+                    }
+                }
+                result.add(Blob(sx / tail, sy / tail, tail, x1-x0+1, y1-y0+1))
+            }
+            return result
+        }
+        var id = 1
+        fun det(x: Float, y: Float, radius: Float, role: ObjectRole, confidence: Float, color: Long) =
+            DetectedObject(id++, role.labelKo, role, Vec2(x / w, y / h), radius, confidence, color)
+
+        // The player HP bar lies above-right of the red/gold ship in the supplied footage.
+        // Search for the hull below-left; reject cyan attacks and green-only enemies.
+        val candidates = mutableListOf<DetectedObject>()
+        for (bar in blobs(::greenBar)) {
+            if (bar.width < aw * 0.012f || bar.width > aw * 0.14f || bar.height > aw * 0.022f || bar.width < bar.height * 1.7f) continue
+            val x0 = (bar.x - aw * 0.19f).toInt().coerceAtLeast(left)
+            val x1 = (bar.x + aw * 0.015f).toInt().coerceAtMost(right)
+            val y0 = (bar.y + aw * 0.006f).toInt().coerceAtLeast(top)
+            val y1 = (bar.y + aw * 0.19f).toInt().coerceAtMost(bottom - 1)
+            var ng = 0; var nr = 0; var sx = 0f; var sy = 0f
+            for (yy in y0..y1) for (xx in x0..x1) {
+                val i = yy * w + xx
+                val a = gold(i); val z = hull(i)
+                if (a) ng++
+                if (z) nr++
+                if (a || z) { sx += xx; sy += yy }
+            }
+            if (ng >= max(3, aw * aw / 18000) && nr >= max(4, aw * aw / 10000)) {
+                val n = ng + nr
+                candidates.add(det(sx/n, sy/n, aw * 0.065f / w, ObjectRole.PLAYER, 0.93f, 0xFF35FF86))
+            }
+        }
+        val player = candidates.minByOrNull { (it.center - (previous ?: Vec2(0.5f,0.75f))).length() }
+        fun overlapsPlayer(x: Float, y: Float): Boolean = player?.let {
+            (Vec2(x/w,y/h) - it.center).length() < it.radius * 1.1f
+        } ?: false
+        val enemies = mutableListOf<DetectedObject>()
+        for (e in blobs(::enemy)) {
+            if (e.count < max(6, aw * aw / 9000) || e.width < aw * 0.015f || e.height < aw * 0.015f ||
+                e.width > aw * 0.48f || e.height > aw * 0.40f || overlapsPlayer(e.x,e.y)) continue
+            enemies.add(det(e.x,e.y,max(e.width.toFloat()/w,e.height.toFloat()/h)*0.65f,
+                ObjectRole.ENEMY,0.72f,0xFFFF7043))
+        }
+        // Red enemy HP bars also locate red/pink enemies that the color mask misses.
+        for (bar in blobs { i -> r(i) > 175 && g(i) < 90 && b(i) < 95 }) {
+            if (bar.width < aw*0.018f || bar.width > aw*0.20f || bar.height > aw*0.023f || bar.width < bar.height*3f) continue
+            val ey = bar.y + aw*0.075f
+            if (ey >= bottom || overlapsPlayer(bar.x,ey)) continue
+            if (enemies.none { (it.center-Vec2(bar.x/w,ey/h)).length()<0.055f })
+                enemies.add(det(bar.x,ey,aw*0.065f/w,ObjectRole.ENEMY,0.65f,0xFFFF7043))
+        }
+        val bullets = mutableListOf<DetectedObject>()
+        for (q in blobs(::bullet)) {
+            if (q.count < 2 || q.width > aw*0.19f || q.height > aw*0.19f || q.width > q.height*2.6f ||
+                q.height > q.width*2.6f || overlapsPlayer(q.x,q.y)) continue
+            val cx=q.x.toInt().coerceIn(left,right); val cy=q.y.toInt().coerceIn(top,bottom-1)
+            val rad=max(2,max(q.width,q.height)/2)
+            var bright=0
+            for (yy in max(top,cy-rad)..min(bottom-1,cy+rad)) for (xx in max(left,cx-rad)..min(right,cx+rad)) {
+                val i=yy*w+xx
+                if(r(i)>235 && g(i)>115 && (b(i)>100 || g(i)>185)) bright++
+            }
+            if (bright == 0) continue
+            bullets.add(det(q.x,q.y,max(q.width.toFloat()/w,q.height.toFloat()/h)*0.55f,
+                ObjectRole.PROJECTILE,0.78f,0xFFFF3366))
+        }
+        val anchor=player?.center ?: Vec2(0.5f,0.75f)
+        return RawVisionDetections(player,enemies.sortedBy{(it.center-anchor).length()}.take(60),
+            bullets.sortedBy{(it.center-anchor).length()}.take(120),emptyList(),
+            false,false,(System.nanoTime()-start)/1_000_000L,left.toFloat()/w,(right+1f)/w)
     }
 
     fun analyzePixels(
