@@ -203,6 +203,15 @@ class ApexAccessibilityService : AccessibilityService() {
             }
         }
 
+        val observeBtn = Button(this).apply {
+            text = "내 플레이 학습"
+            textSize = 10f
+            isAllCaps = false
+            setOnClickListener {
+                text = if (coordinator.toggleObservation()) "학습 종료" else "내 플레이 학습"
+            }
+        }
+        container.addView(observeBtn)
         val spacer = View(this).apply {
             layoutParams = LinearLayout.LayoutParams((6 * density).toInt(), 1)
         }
