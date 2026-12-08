@@ -57,6 +57,27 @@ class LiveAutomationCoordinator(
     private var liveRunStartMs = 0L
     private var lastFrameTickMs = 0L
 
+    private val visualPolicy = com.example.engine.learning.VisualReplayPolicy(context)
+    private var lastVisual: ByteArray? = null
+    private var lastVisualPos: Vec2? = null
+    private var lastVisualTime = 0L
+    @Volatile private var trainingVisual = false
+
+    fun trainVisualPolicy() {
+        if (trainingVisual) return
+        if (observing || _telemetry.value.runState == AgentRunState.RUNNING_LIVE) {
+            appendLog("관찰 및 자동 조작을 종료한 후 학습하세요")
+            return
+        }
+        trainingVisual = true
+        scope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            try { visualPolicy.saveReplay(); appendLog(visualPolicy.train()); appendLog(visualPolicy.status()) }
+            catch(e: Exception) { appendLog("학습 오류: ${e.message}") }
+            finally { trainingVisual = false }
+        }
+    }
+    fun visualStatus() = visualPolicy.status()
+
     private val demoPrefs = context.getSharedPreferences("manual_demos_v2", Context.MODE_PRIVATE)
     @Volatile private var observing = false
     private var previousDemoPos: Vec2? = null
@@ -132,6 +153,12 @@ class LiveAutomationCoordinator(
     fun toggleObservation(): Boolean {
         if (observing) {
             observing = false
+            lastVisual = null
+            lastVisualPos = null
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { visualPolicy.saveReplay() }.onFailure { appendLog("경험 저장 실패: ${it.message}") }
+                appendLog(visualPolicy.status())
+            }
             previousDemoPos = null
             previousDemoFeatures = null
             appendLog("모방 관찰 종료 · 누적 ${demoCount}개 이동 표본")
@@ -141,7 +168,11 @@ class LiveAutomationCoordinator(
             appendLog("화면 캡처를 먼저 시작하세요")
             return false
         }
+        if (trainingVisual) { appendLog("학습 중에는 관찰할 수 없습니다"); return false }
         pauseLiveAutomation()
+        visualPolicy.beginEpisode()
+        lastVisual = null
+        lastVisualPos = null
         previousDemoPos = null
         previousDemoFeatures = null
         lastPlayerPos = null
@@ -363,19 +394,28 @@ class LiveAutomationCoordinator(
             enemyRadii = raw.enemies.map { it.radius }
         )
 
-        val scene = raw.player?.let { features(it.center, raw.enemies.map { e -> e.center } + trackedProjectiles.map { p -> p.position }) }
-        if (observing) observeMovement(if (raw.levelUpModalDetected || raw.retryButtonDetected || (raw.player?.confidence ?: 0f) < 0.85f) null else raw.player?.center, scene, now)
-        val horizontal = baseDecision.candidateScores
-        val best = horizontal.maxByOrNull { it.second }
-        val sector = scene?.indexOfFirst { it > 0f } ?: -1
-        val selected = if (best != null && sector >= 0 && !baseDecision.panicDodgeActive) {
-            horizontal.filter { it.second >= best.second - 0.25f }.maxByOrNull {
-                val action = actionIndex(it.first)
-                val n = (0 until 17).sumOf { k -> demoVotes[sector * 17 + k].toDouble() }.toFloat()
-                it.second + if (n >= 20f) 0.2f * demoVotes[sector * 17 + action] / n else 0f
-            } ?: best
-        } else best
-        val decision = if (selected != null) baseDecision.copy(moveDirection = selected.first, safetyScore = selected.second) else baseDecision
+        val active = _telemetry.value.runState == AgentRunState.RUNNING_LIVE
+        val image = if (!trainingVisual && (observing || active)) visualPolicy.encode(bitmap) else null
+        if (observing && image != null) {
+            val p = raw.player?.takeIf { it.confidence >= 0.85f }?.center
+            val old = lastVisualPos
+            val oldImage = lastVisual
+            if (p != null && old != null && oldImage != null && now-lastVisualTime in 45L..300L) {
+                val move=p-old
+                if(move.length()<0.12f) visualPolicy.add(oldImage,visualPolicy.actionIndex(move))
+            }
+            lastVisual = if(p!=null) image else null
+            lastVisualPos=p
+            lastVisualTime=now
+        }
+        val probabilities = if(active && image!=null && !baseDecision.panicDodgeActive) visualPolicy.probabilities(image) else null
+        val best = baseDecision.candidateScores.maxByOrNull { it.second }
+        val selected = if(probabilities!=null && best!=null && raw.player!=null) {
+            baseDecision.candidateScores.filter{it.second>=best.second-1.5f}.maxByOrNull{
+                it.second+2f*probabilities[visualPolicy.actionIndex(it.first)]
+            }
+        } else null
+        val decision=if(selected!=null) baseDecision.copy(moveDirection=selected.first,safetyScore=selected.second,reason="시각 모방 정책 + 안전 제한") else baseDecision
 
         val frameResult = VisionFrameResult(
             timestampMs = now,
@@ -406,7 +446,7 @@ class LiveAutomationCoordinator(
         var addLvl = 0
         var addRetry = 0
 
-        if (!observing && currentState.runState == AgentRunState.RUNNING_LIVE) {
+        if (!observing && !trainingVisual && currentState.runState == AgentRunState.RUNNING_LIVE) {
             val cfg = _config.value
             val svc = accessibilityService
 
