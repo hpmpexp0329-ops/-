@@ -1,0 +1,6 @@
+{
+  "name": "ApexPilot",
+  "description": "AI 슈팅 로그라이크 실시간 화면 인식, 투사체 충돌 예측, 자동 회피 및 자가 학습 에이전트",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

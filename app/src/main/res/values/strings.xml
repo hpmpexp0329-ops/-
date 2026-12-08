@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">ApexPilot</string>
+    <string name="accessibility_service_label">ApexPilot 자동 조작 에이전트</string>
+    <string name="accessibility_service_description">싱글플레이 슈팅 로그라이크 게임에서 사용자가 시작 버튼을 눌렀을 때만 화면 회피 드래그, 자동 재도전, 레벨업 무기 선택 제스처를 수행하며, 긴급 중지 버튼 오버레이를 제공합니다.</string>
+    <string name="notification_channel_name">실시간 AI 화면 인식 및 제어</string>
+    <string name="notification_channel_desc">MediaProjection 화면 캡처 및 AI 회피 제어 상태를 표시하고 긴급 중지 버튼을 제공합니다.</string>
+</resources>
