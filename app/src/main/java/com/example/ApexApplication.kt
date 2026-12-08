@@ -30,7 +30,8 @@ class ApexApplication : Application() {
             visionAnalyzer = visionAnalyzer,
             predictor = predictor,
             rlAgent = rlAgent,
-            scope = applicationScope
+            scope = applicationScope,
+            context = this
         )
     }
 
