@@ -145,7 +145,7 @@ class ApexAccessibilityService : AccessibilityService() {
         val padV = (6 * density).toInt()
 
         val container = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(padH, padV, padH, padV)
             background = GradientDrawable().apply {
@@ -229,6 +229,19 @@ class ApexAccessibilityService : AccessibilityService() {
             }
         }
         container.addView(trainBtn)
+        val registerBtn=Button(this).apply {
+            text="이미지 등록"
+            textSize=10f
+            isAllCaps=false
+            setOnClickListener {
+                val frame=coordinator.takeRegistrationFrame()
+                if(frame==null){
+                    coordinator.requestRegistrationFrame()
+                    android.widget.Toast.makeText(this@ApexAccessibilityService,"장면 캡처 요청. 다시 이미지 등록을 누르세요.",android.widget.Toast.LENGTH_SHORT).show()
+                }else showRegistration(frame)
+            }
+        }
+        container.addView(registerBtn)
         val spacer = View(this).apply {
             layoutParams = LinearLayout.LayoutParams((6 * density).toInt(), 1)
         }
@@ -279,6 +292,71 @@ class ApexAccessibilityService : AccessibilityService() {
             overlayRoot = container
             updateOverlayState(coordinator.telemetry.value.runState)
         }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showRegistration(frame: android.graphics.Bitmap) {
+        val wm=windowManager ?: run {frame.recycle();return}
+        val panel=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+        }
+        val info=TextView(this).apply{
+            text="객체 중심을 터치하고 종류와 크기를 선택하세요"
+            setTextColor(Color.WHITE)
+        }
+        panel.addView(info)
+        val role=android.widget.Spinner(this).apply{
+            adapter=android.widget.ArrayAdapter(this@ApexAccessibilityService,android.R.layout.simple_spinner_dropdown_item,listOf("플레이어","적군","투사체","배경/아군 효과"))
+        }
+        panel.addView(role)
+        val size=android.widget.SeekBar(this).apply{max=28;progress=5}
+        panel.addView(size)
+        var x=.5f;var y=.5f
+        val preview=object:View(this){
+            private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            override fun onDraw(canvas:android.graphics.Canvas){
+                val scale=minOf(width.toFloat()/frame.width,height.toFloat()/frame.height)
+                val w=frame.width*scale;val h=frame.height*scale
+                val l=(width-w)/2;val t=(height-h)/2
+                paint.style=android.graphics.Paint.Style.FILL
+                canvas.drawBitmap(frame,null,android.graphics.RectF(l,t,l+w,t+h),paint)
+                paint.color=Color.GREEN;paint.style=android.graphics.Paint.Style.STROKE;paint.strokeWidth=3f
+                val half=w*(size.progress+2)/200f
+                val cx=l+x*w;val cy=t+y*h
+                canvas.drawRect(cx-half,cy-half,cx+half,cy+half,paint)
+            }
+            override fun onTouchEvent(event:MotionEvent):Boolean{
+                if(event.action==MotionEvent.ACTION_DOWN || event.action==MotionEvent.ACTION_MOVE){
+                    val s=minOf(width.toFloat()/frame.width,height.toFloat()/frame.height)
+                    val w=frame.width*s;val h=frame.height*s
+                    x=((event.x-(width-w)/2)/w).coerceIn(0f,1f)
+                    y=((event.y-(height-h)/2)/h).coerceIn(0f,1f)
+                    invalidate()
+                }
+                return true
+            }
+        }
+        size.setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener{
+            override fun onProgressChanged(s:android.widget.SeekBar?,p:Int,u:Boolean){preview.invalidate()}
+            override fun onStartTrackingTouch(s:android.widget.SeekBar?){}
+            override fun onStopTrackingTouch(s:android.widget.SeekBar?){}
+        })
+        panel.addView(preview,LinearLayout.LayoutParams(-1,0,1f))
+        panel.addView(Button(this).apply{
+            text="선택 이미지 저장"
+            setOnClickListener {
+                val n=role.selectedItemPosition
+                val ok=runCatching{coordinator.registerImage(frame,if(n==3)-1 else n,x,y,(size.progress+2)/100f)}.getOrDefault(false)
+                info.text=if(ok)"저장됨. 다른 객체도 선택 가능" else "저장 실패. 크기와 위치를 확인하세요"
+            }
+        })
+        panel.addView(Button(this).apply{
+            text="등록 종료"
+            setOnClickListener{runCatching{wm.removeView(panel)};frame.recycle()}
+        })
+        val params=WindowManager.LayoutParams(-1,-1,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,0,PixelFormat.OPAQUE)
+        runCatching{wm.addView(panel,params)}.onFailure{frame.recycle()}
     }
 
     private fun removeFloatingOverlay() {
