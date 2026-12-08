@@ -212,6 +212,13 @@ class ApexAccessibilityService : AccessibilityService() {
             }
         }
         container.addView(observeBtn)
+        val debugBtn = Button(this).apply {
+            text = "인식 저장"
+            textSize = 10f
+            isAllCaps = false
+            setOnClickListener { coordinator.requestDebugSnapshot() }
+        }
+        container.addView(debugBtn)
         val spacer = View(this).apply {
             layoutParams = LinearLayout.LayoutParams((6 * density).toInt(), 1)
         }
