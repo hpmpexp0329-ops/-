@@ -172,25 +172,7 @@ class LiveAutomationCoordinator(
         accessibilityService?.updateOverlayState(AgentRunState.EMERGENCY_STOPPED)
         appendLog("긴급 중지 발동: $reason")
 
-        // Persist live session learning if meaningful duration occurred
-        if (wasRunning && elapsedSec >= 3f) {
-            val dodges = state.liveDodges
-            val lvls = state.liveLevelUps
-            scope.launch {
-                rlAgent.recordAndLearnEpisode(
-                    mode = "LIVE",
-                    survivalSec = elapsedSec,
-                    waveReached = 1 + (elapsedSec / 20f).toInt(),
-                    score = (elapsedSec * 25 + dodges * 12).toInt(),
-                    enemiesDefeated = lvls * 6,
-                    projectilesDodged = dodges,
-                    hitsTaken = 1,
-                    chosenWeaponNames = cachedWeapons.take(2).map { it.name },
-                    activeSynergyNames = emptyList()
-                )
-            }
-        }
-
+        // Unverified live metrics must not train the policy.
         stopCaptureServiceCallback?.invoke()
     }
 
@@ -218,7 +200,7 @@ class LiveAutomationCoordinator(
 
         val profiles = cachedProfiles
         val raw = visionAnalyzer.analyzeBitmap(bitmap, profiles, lastPlayerPos)
-        val playerCenter = raw.player?.center ?: lastPlayerPos ?: Vec2(0.5f, 0.56f)
+        val playerCenter = raw.player?.center ?: lastPlayerPos ?: Vec2(0.5f, 0.82f)
         if (raw.player != null) {
             lastPlayerPos = raw.player.center
         }
@@ -230,7 +212,8 @@ class LiveAutomationCoordinator(
             projectiles = trackedProjectiles,
             enemies = raw.enemies.map { it.center },
             loot = raw.loot.map { it.center },
-            brain = cachedBrain
+            brain = cachedBrain.copy(aggroWeight = 0f, lootWeight = 0f, dodgeWeight = 2.8f, kiteWeight = 2.0f),
+            playerSpeedNorm = 0.34f
         )
 
         val frameResult = VisionFrameResult(
@@ -262,7 +245,7 @@ class LiveAutomationCoordinator(
             val cfg = _config.value
             val svc = accessibilityService
 
-            if (raw.levelUpModalDetected && cfg.autoLevelUpEnabled && now - lastLevelUpTapMs > 2200L) {
+            if (raw.levelUpModalDetected && raw.player == null && cfg.autoLevelUpEnabled && now - lastLevelUpTapMs > 2200L) {
                 lastLevelUpTapMs = now
                 val slot = rlAgent.selectBestSlotIndexForLiveScreen(cachedWeapons, cachedBrain.epsilon)
                 val tapX = when (slot) {
@@ -273,31 +256,17 @@ class LiveAutomationCoordinator(
                 svc?.performTap(tapX, cfg.levelUpSlotY)
                 addLvl = 1
                 appendLog("레벨업 감지 -> ${slot + 1}번 무기 슬롯 자동 선택")
-            } else if (raw.retryButtonDetected && cfg.autoRetryEnabled && now - lastRetryTapMs > 3000L) {
+            } else if (raw.retryButtonDetected && raw.player == null && cfg.autoRetryEnabled && now - lastRetryTapMs > 3000L) {
                 lastRetryTapMs = now
                 svc?.performTap(cfg.retryTapX, cfg.retryTapY)
                 addRetry = 1
                 appendLog("게임 오버 감지 -> 자동 재도전 실행")
-                val episodeDuration = activeSec.coerceAtLeast(1f)
                 liveRunStartMs = now
-                scope.launch {
-                    rlAgent.recordAndLearnEpisode(
-                        mode = "LIVE",
-                        survivalSec = episodeDuration,
-                        waveReached = 1 + (episodeDuration / 20f).toInt(),
-                        score = (episodeDuration * 30).toInt(),
-                        enemiesDefeated = currentState.liveLevelUps * 5,
-                        projectilesDodged = currentState.liveDodges,
-                        hitsTaken = 1,
-                        chosenWeaponNames = cachedWeapons.take(2).map { it.name },
-                        activeSynergyNames = emptyList()
-                    )
-                }
-            } else if (now - lastGestureSentMs >= 115L && decision.moveDirection.length() > 0.1f) {
+            } else if (!raw.levelUpModalDetected && !raw.retryButtonDetected && raw.player != null && now - lastGestureSentMs >= 115L && decision.moveDirection.length() > 0.1f && _telemetry.value.runState == AgentRunState.RUNNING_LIVE) {
                 lastGestureSentMs = now
                 svc?.performJoystickDrag(
-                    anchorXRatio = cfg.joystickCenterX,
-                    anchorYRatio = cfg.joystickCenterY,
+                    anchorXRatio = playerCenter.x,
+                    anchorYRatio = playerCenter.y,
                     direction = decision.moveDirection,
                     radiusRatio = cfg.joystickDragRadiusRatio,
                     durationMs = 105L
