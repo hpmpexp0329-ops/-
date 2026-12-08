@@ -57,6 +57,25 @@ class LiveAutomationCoordinator(
     private var liveRunStartMs = 0L
     private var lastFrameTickMs = 0L
 
+    private val imageDetector = com.example.engine.vision.ImagePrototypeDetector(context)
+    private val frameLock = Any()
+    private var registrationFrame: Bitmap? = null
+    @Volatile private var registrationRequested = false
+    fun requestRegistrationFrame() {
+        pauseLiveAutomation()
+        registrationRequested = true
+    }
+    fun takeRegistrationFrame(): Bitmap? = synchronized(frameLock) {
+        val result=registrationFrame
+        registrationFrame=null
+        result
+    }
+    fun registerImage(bitmap: Bitmap, role: Int, x: Float, y: Float, size: Float): Boolean {
+        val result=imageDetector.register(bitmap,role,x,y,size)
+        appendLog(imageDetector.status())
+        return result
+    }
+
     private val visualPolicy = com.example.engine.learning.VisualReplayPolicy(context)
     private var lastVisual: ByteArray? = null
     private var lastVisualPos: Vec2? = null
@@ -374,7 +393,14 @@ class LiveAutomationCoordinator(
         val instFps = (1000f / dtMs.toFloat()).coerceIn(1f, 60f)
 
         val profiles = cachedProfiles.filter { it.roleName != "XP_LOOT" }
-        val raw = visionAnalyzer.analyzeBitmap(bitmap, profiles, lastPlayerPos)
+        if (registrationRequested) {
+            registrationRequested=false
+            synchronized(frameLock) {
+                registrationFrame?.recycle()
+                registrationFrame=bitmap.copy(Bitmap.Config.ARGB_8888,false)
+            }
+        }
+        val raw = imageDetector.detect(bitmap,lastPlayerPos)
         val playerCenter = raw.player?.center ?: lastPlayerPos ?: Vec2(0.5f, 0.82f)
         if (raw.player != null) {
             lastPlayerPos = raw.player.center
@@ -442,7 +468,7 @@ class LiveAutomationCoordinator(
             currentState.activeEpisodeSec
         }
 
-        var addDodge = if (decision.panicDodgeActive) 1 else 0
+        var addDodge = 0
         var addLvl = 0
         var addRetry = 0
 
