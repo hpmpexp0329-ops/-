@@ -57,13 +57,13 @@ class LiveAutomationCoordinator(
     private var liveRunStartMs = 0L
     private var lastFrameTickMs = 0L
 
-    private val demoPrefs = context.getSharedPreferences("manual_demos_v1", Context.MODE_PRIVATE)
+    private val demoPrefs = context.getSharedPreferences("manual_demos_v2", Context.MODE_PRIVATE)
     @Volatile private var observing = false
     private var previousDemoPos: Vec2? = null
     private var previousDemoFeatures: FloatArray? = null
     private var previousDemoTime = 0L
     private var demoCount = demoPrefs.getInt("count", 0)
-    private val demoVotes = FloatArray(27) { demoPrefs.getFloat("vote_$it", 0f) }
+    private val demoVotes = FloatArray(153) { demoPrefs.getFloat("vote_$it", 0f) }
 
     fun isObserving(): Boolean = observing
 
@@ -88,7 +88,7 @@ class LiveAutomationCoordinator(
         return true
     }
 
-    // Nine relative threat sectors; three observed horizontal actions per sector.
+    // Nine threat sectors, 16 movement directions and stationary action.
     private fun features(pos: Vec2, threats: List<Vec2>): FloatArray {
         val near = threats.minByOrNull { (it - pos).length() }
         val delta = near?.minus(pos)
@@ -97,6 +97,12 @@ class LiveAutomationCoordinator(
             (((a + kotlin.math.PI) / (kotlin.math.PI / 4)).toInt()).coerceIn(0, 7)
         }
         return FloatArray(9) { if (it == sector) 1f else 0f }
+    }
+
+    private fun actionIndex(move: Vec2): Int {
+        if (move.length() < 0.008f) return 0
+        val angle = kotlin.math.atan2(move.y, move.x)
+        return 1 + ((kotlin.math.round(angle / (kotlin.math.PI / 8)).toInt() + 16) % 16)
     }
 
     private fun observeMovement(pos: Vec2?, scene: FloatArray?, now: Long) {
@@ -110,11 +116,11 @@ class LiveAutomationCoordinator(
         val dt = now - previousDemoTime
         if (old != null && oldScene != null && dt in 60L..350L) {
             val move = pos - old
-            if (move.length() < 0.12f && abs(move.y) < 0.05f) {
-                val action = if (move.x < -0.008f) 0 else if (move.x > 0.008f) 2 else 1
+            if (move.length() < 0.12f) {
+                val action = actionIndex(move)
                 val sector = oldScene.indexOfFirst { it > 0f }
                 if (sector >= 0) {
-                    val i = sector * 3 + action
+                    val i = sector * 17 + action
                     demoVotes[i] += 1f
                     demoCount++
                     if (demoCount % 20 == 0) appendLog("모방 표본 ${demoCount}개")
@@ -284,24 +290,27 @@ class LiveAutomationCoordinator(
         val trackedProjectiles = predictor.updateTracks(raw.projectiles, now)
         val baseDecision = predictor.decideTacticalMove(
             playerPos = playerCenter,
-            playerRadius = 0.025f,
+            playerRadius = raw.player?.radius ?: 0.025f,
             projectiles = trackedProjectiles,
             enemies = raw.enemies.map { it.center },
             loot = emptyList(),
             brain = cachedBrain.copy(aggroWeight = 0f, lootWeight = 0f, dodgeWeight = 2.8f, kiteWeight = 2.0f),
-            playerSpeedNorm = 0.34f
+            playerSpeedNorm = 0.34f,
+            arenaLeft = raw.arenaLeft,
+            arenaRight = raw.arenaRight,
+            enemyRadii = raw.enemies.map { it.radius }
         )
 
         val scene = raw.player?.let { features(it.center, raw.enemies.map { e -> e.center } + trackedProjectiles.map { p -> p.position }) }
-        if (observing) observeMovement(if (raw.levelUpModalDetected || raw.retryButtonDetected) null else raw.player?.center, scene, now)
-        val horizontal = baseDecision.candidateScores.filter { abs(it.first.y) < 0.01f }
+        if (observing) observeMovement(if (raw.levelUpModalDetected || raw.retryButtonDetected || (raw.player?.confidence ?: 0f) < 0.85f) null else raw.player?.center, scene, now)
+        val horizontal = baseDecision.candidateScores
         val best = horizontal.maxByOrNull { it.second }
         val sector = scene?.indexOfFirst { it > 0f } ?: -1
         val selected = if (best != null && sector >= 0 && !baseDecision.panicDodgeActive) {
             horizontal.filter { it.second >= best.second - 0.25f }.maxByOrNull {
-                val action = if (it.first.x < -0.1f) 0 else if (it.first.x > 0.1f) 2 else 1
-                val n = demoVotes[sector * 3] + demoVotes[sector * 3 + 1] + demoVotes[sector * 3 + 2]
-                it.second + if (n >= 20f) 0.2f * demoVotes[sector * 3 + action] / n else 0f
+                val action = actionIndex(it.first)
+                val n = (0 until 17).sumOf { k -> demoVotes[sector * 17 + k].toDouble() }.toFloat()
+                it.second + if (n >= 20f) 0.2f * demoVotes[sector * 17 + action] / n else 0f
             } ?: best
         } else best
         val decision = if (selected != null) baseDecision.copy(moveDirection = selected.first, safetyScore = selected.second) else baseDecision
@@ -358,7 +367,7 @@ class LiveAutomationCoordinator(
                     anchorXRatio = playerCenter.x,
                     anchorYRatio = playerCenter.y,
                     direction = decision.moveDirection,
-                    radiusRatio = cfg.joystickDragRadiusRatio,
+                    radiusRatio = cfg.joystickDragRadiusRatio.coerceAtMost(0.065f),
                     durationMs = 105L
                 )
             }
