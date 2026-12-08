@@ -57,6 +57,9 @@ class LiveAutomationCoordinator(
     private var liveRunStartMs = 0L
     private var lastFrameTickMs = 0L
 
+    private val combatReplay = com.example.engine.learning.CombatReplay(context)
+    private val replayBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var lastReplayRequest = 0L
     private val imageDetector = com.example.engine.vision.ImagePrototypeDetector(context)
     private val frameLock = Any()
     private var registrationFrame: Bitmap? = null
@@ -319,6 +322,7 @@ class LiveAutomationCoordinator(
         refreshEngineCaches()
         predictor.resetTracks()
         liveRunStartMs = System.currentTimeMillis()
+        combatReplay.begin()
         _telemetry.update {
             it.copy(
                 runState = AgentRunState.RUNNING_LIVE,
@@ -468,6 +472,7 @@ class LiveAutomationCoordinator(
             currentState.activeEpisodeSec
         }
 
+        var issuedAction: Vec2? = null
         var addDodge = 0
         var addLvl = 0
         var addRetry = 0
@@ -495,6 +500,7 @@ class LiveAutomationCoordinator(
                 liveRunStartMs = now
             } else if (!raw.levelUpModalDetected && !raw.retryButtonDetected && raw.player != null && now - lastGestureSentMs >= 115L && decision.moveDirection.length() > 0.1f && _telemetry.value.runState == AgentRunState.RUNNING_LIVE) {
                 lastGestureSentMs = now
+                issuedAction = if (svc != null) decision.moveDirection else null
                 svc?.performJoystickDrag(
                     anchorXRatio = playerCenter.x,
                     anchorYRatio = playerCenter.y,
@@ -507,6 +513,16 @@ class LiveAutomationCoordinator(
             addDodge = 0
         }
 
+        if (active && now-lastReplayRequest>=250L && replayBusy.compareAndSet(false,true)) {
+            lastReplayRequest=now
+            val snapshot=bitmap.copy(Bitmap.Config.ARGB_8888,false)
+            val action=issuedAction
+            if(snapshot!=null) scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                try { combatReplay.record(snapshot,now,raw.player?.center,action,raw.enemies.size,trackedProjectiles.size) }
+                catch(e:Exception){appendLog("경험 저장 오류: ${e.message}")}
+                finally{snapshot.recycle();replayBusy.set(false)}
+            } else replayBusy.set(false)
+        }
         _telemetry.update { state ->
             state.copy(
                 currentFps = if (state.currentFps == 0f) instFps else state.currentFps * 0.7f + instFps * 0.3f,
