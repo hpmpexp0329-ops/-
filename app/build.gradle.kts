@@ -13,11 +13,11 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.apexpilot.kxzqvm"
+    applicationId = "com.aistudio.apexpilot.kxzqvm.v2"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "2.0-alpha1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
