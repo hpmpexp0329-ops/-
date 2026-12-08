@@ -2,7 +2,7 @@ name: Build ApexPilot APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, apexpilot-v2 ]
   workflow_dispatch:
 
 jobs:
