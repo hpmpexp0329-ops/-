@@ -234,7 +234,7 @@ class BattleSimulationEngine(
                 playerRadius = playerRadius,
                 projectiles = trackedProjectiles,
                 enemies = enemies.map { it.pos },
-                loot = xpGems.map { it.pos },
+                loot = emptyList(),
                 brain = currentBrain,
                 playerSpeedNorm = playerSpeed
             )
@@ -308,13 +308,7 @@ class BattleSimulationEngine(
                             EnemyArchetype.SNIPER -> 50
                             EnemyArchetype.CHASER -> 25
                         }
-                        xpGems.add(
-                            SimXpGem(
-                                id = nextEntityId++,
-                                pos = enemy.pos,
-                                value = if (enemy.type == EnemyArchetype.ELITE) 28f else 10f
-                            )
-                        )
+                        xp += if (enemy.type == EnemyArchetype.ELITE) 28f else 10f
                     } else {
                         eIter.set(enemy.copy(hp = newHp))
                     }
@@ -387,21 +381,7 @@ class BattleSimulationEngine(
             if (idx >= 0) enemyBullets[idx] = b.copy(pos = nextPos)
         }
 
-        // Collect XP gems (magnet radius)
-        val gemIter = xpGems.iterator()
-        while (gemIter.hasNext()) {
-            val g = gemIter.next()
-            val dist = (playerPos - g.pos).length()
-            if (dist < 0.045f) {
-                gemIter.remove()
-                xp += g.value
-                score += 5
-            } else if (dist < 0.16f) {
-                val pull = (playerPos - g.pos).normalized() * 0.45f * dt
-                val idx = xpGems.indexOf(g)
-                if (idx >= 0) xpGems[idx] = g.copy(pos = g.pos + pull)
-            }
-        }
+        // Progress is granted directly on defeat; no collectible chips.
 
         // Level up trigger
         if (xp >= xpToNext) {
