@@ -1,0 +1,32 @@
+name: BulletDodgeAI v4 APK
+on:
+  push:
+    branches: [bulletdodgeai]
+    paths: [BulletDodgeAI-v4.zip]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Extract original v4 project
+        run: |
+          mkdir -p v4-build
+          unzip -q BulletDodgeAI-v4.zip -d v4-build
+      - name: Build APK
+        working-directory: v4-build
+        run: gradle assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BulletDodgeAI-v4-debug-apk
+          path: v4-build/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
