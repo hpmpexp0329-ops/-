@@ -1,9 +1,9 @@
-name: BulletDodgeAI v4.2 APK
+name: BulletDodgeAI v4.3 APK
 on:
   push:
     branches: [bulletdodgeai]
     paths:
-      - 'BulletDodgeAI-v4.2 (1).zip'
+      - 'BulletDodgeAI-v4.3.zip'
       - '.github/workflows/bulletdodge-v4-zip.yml'
   workflow_dispatch:
 permissions:
@@ -20,12 +20,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Extract v4.2 project
+      - name: Extract v4.3 project
         run: |
-          mkdir -p v42-build
-          unzip -q 'BulletDodgeAI-v4.2 (1).zip' -d v42-build
-      - name: Fix v4.2 Kotlin imports
-        working-directory: v42-build
+          mkdir -p v43-build
+          unzip -q 'BulletDodgeAI-v4.3.zip' -d v43-build
+      - name: Fix v4.3 Kotlin imports
+        working-directory: v43-build
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -45,10 +45,10 @@ jobs:
           p.write_text("\n".join(lines) + "\n")
           PY
       - name: Build APK
-        working-directory: v42-build
+        working-directory: v43-build
         run: gradle assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: BulletDodgeAI-v4.2-debug-apk
-          path: v42-build/app/build/outputs/apk/debug/app-debug.apk
+          name: BulletDodgeAI-v4.3-debug-apk
+          path: v43-build/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
