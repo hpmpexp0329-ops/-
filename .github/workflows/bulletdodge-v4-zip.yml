@@ -24,6 +24,26 @@ jobs:
         run: |
           mkdir -p v42-build
           unzip -q 'BulletDodgeAI-v4.2 (1).zip' -d v42-build
+      - name: Fix v4.2 Kotlin imports
+        working-directory: v42-build
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/src/main/java/com/ai/bulletdodge/FloatingControlService.kt")
+          s = p.read_text()
+          import re
+          s = re.sub(r"(?m)^import [^\n]*\.ContextThemeWrapperChannel\s*$", "import android.app.NotificationChannel", s)
+          s = re.sub(r"(?m)^import [^\n]*\.ContextThemeWrapperManager\s*$", "import android.app.NotificationManager", s)
+          seen = set()
+          lines = []
+          for line in s.splitlines():
+              if line.startswith("import "):
+                  if line in seen:
+                      continue
+                  seen.add(line)
+              lines.append(line)
+          p.write_text("\n".join(lines) + "\n")
+          PY
       - name: Build APK
         working-directory: v42-build
         run: gradle assembleDebug --stacktrace
