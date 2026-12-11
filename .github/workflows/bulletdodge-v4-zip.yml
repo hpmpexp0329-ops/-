@@ -1,9 +1,9 @@
-name: BulletDodgeAI v6.0 APK
+name: BulletDodgeAI v6.1 APK
 on:
   push:
     branches: [bulletdodgeai]
     paths:
-      - 'BulletDodgeAI-v6.0.zip'
+      - 'BulletDodgeAI-v6.1.zip'
       - '.github/workflows/bulletdodge-v4-zip.yml'
   workflow_dispatch:
 permissions:
@@ -20,25 +20,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Extract v6.0 project
+      - name: Extract v6.1 project
         run: |
-          mkdir -p v60-build
-          unzip -q 'BulletDodgeAI-v6.0.zip' -d v60-build
+          mkdir -p v61-build
+          unzip -q 'BulletDodgeAI-v6.1.zip' -d v61-build
       - name: Fix Kotlin string newline
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          p = Path("v60-build/app/src/main/java/com/ai/bulletdodge/MainActivity.kt")
+          p = Path("v61-build/app/src/main/java/com/ai/bulletdodge/MainActivity.kt")
           s = p.read_text()
           old = '판\n" +'
           if old in s:
               p.write_text(s.replace(old, '판\\n" +'))
           PY
       - name: Build APK
-        working-directory: v60-build
+        working-directory: v61-build
         run: gradle assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: BulletDodgeAI-v6.0-debug-apk
-          path: v60-build/app/build/outputs/apk/debug/app-debug.apk
+          name: BulletDodgeAI-v6.1-debug-apk
+          path: v61-build/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
