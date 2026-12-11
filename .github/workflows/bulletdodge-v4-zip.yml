@@ -1,10 +1,9 @@
-name: BulletDodgeAI v4.6 APK
+name: BulletDodgeAI v5.0 APK
 on:
   push:
     branches: [bulletdodgeai]
     paths:
-      - 'BulletDodgeAI-v4.6.zip'
-      - '.github/workflows/bulletdodge-v4-zip.yml'
+      - 'BulletDodgeAI-v5.0.zip'
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,35 +19,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Extract v4.6 project
+      - name: Extract v5.0 project
         run: |
-          mkdir -p v46-build
-          unzip -q 'BulletDodgeAI-v4.6.zip' -d v46-build
-      - name: Fix v4.6 Kotlin imports
-        working-directory: v46-build
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("app/src/main/java/com/ai/bulletdodge/FloatingControlService.kt")
-          s = p.read_text()
-          import re
-          s = re.sub(r"(?m)^import [^\n]*\.ContextThemeWrapperChannel\s*$", "import android.app.NotificationChannel", s)
-          s = re.sub(r"(?m)^import [^\n]*\.ContextThemeWrapperManager\s*$", "import android.app.NotificationManager", s)
-          seen = set()
-          lines = []
-          for line in s.splitlines():
-              if line.startswith("import "):
-                  if line in seen:
-                      continue
-                  seen.add(line)
-              lines.append(line)
-          p.write_text("\n".join(lines) + "\n")
-          PY
+          mkdir -p v50-build
+          unzip -q 'BulletDodgeAI-v5.0.zip' -d v50-build
       - name: Build APK
-        working-directory: v46-build
+        working-directory: v50-build
         run: gradle assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: BulletDodgeAI-v4.6-debug-apk
-          path: v46-build/app/build/outputs/apk/debug/app-debug.apk
+          name: BulletDodgeAI-v5.0-debug-apk
+          path: v50-build/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
