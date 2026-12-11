@@ -1,9 +1,9 @@
-name: BulletDodgeAI v5.1 APK
+name: BulletDodgeAI v6.0 APK
 on:
   push:
     branches: [bulletdodgeai]
     paths:
-      - 'BulletDodgeAI-v5.1.zip'
+      - 'BulletDodgeAI-v6.0.zip'
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,15 +19,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Extract v5.1 project
+      - name: Extract v6.0 project
         run: |
-          mkdir -p v51-build
-          unzip -q 'BulletDodgeAI-v5.1.zip' -d v51-build
+          mkdir -p v60-build
+          unzip -q 'BulletDodgeAI-v6.0.zip' -d v60-build
       - name: Build APK
-        working-directory: v51-build
+        working-directory: v60-build
         run: gradle assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: BulletDodgeAI-v5.1-debug-apk
-          path: v51-build/app/build/outputs/apk/debug/app-debug.apk
+          name: BulletDodgeAI-v6.0-debug-apk
+          path: v60-build/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
