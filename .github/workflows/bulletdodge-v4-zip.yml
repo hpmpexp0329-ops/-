@@ -4,6 +4,7 @@ on:
     branches: [bulletdodgeai]
     paths:
       - 'BulletDodgeAI-v6.0.zip'
+      - '.github/workflows/bulletdodge-v4-zip.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +24,16 @@ jobs:
         run: |
           mkdir -p v60-build
           unzip -q 'BulletDodgeAI-v6.0.zip' -d v60-build
+      - name: Fix Kotlin string newline
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("v60-build/app/src/main/java/com/ai/bulletdodge/MainActivity.kt")
+          s = p.read_text()
+          old = '판\n" +'
+          if old in s:
+              p.write_text(s.replace(old, '판\\n" +'))
+          PY
       - name: Build APK
         working-directory: v60-build
         run: gradle assembleDebug --stacktrace
