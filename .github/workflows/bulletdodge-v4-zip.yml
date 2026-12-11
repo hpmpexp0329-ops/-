@@ -33,6 +33,9 @@ jobs:
           old = '판\n" +'
           if old in s:
               p.write_text(s.replace(old, '판\\n" +'))
+          p = Path("v61-build/app/src/main/java/com/ai/bulletdodge/FloatingControlService.kt")
+          s = p.read_text()
+          p.write_text(s.replace('$guide\n[기체:', '$guide\\n[기체:'))
           PY
       - name: Build APK
         working-directory: v61-build
