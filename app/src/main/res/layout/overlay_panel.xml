@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/overlayRoot" android:layout_width="wrap_content"
+    android:layout_height="wrap_content" android:background="#CC111827"
+    android:orientation="vertical" android:padding="10dp">
+    <TextView android:id="@+id/tvGuide" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:text="각도 45° | 파워 --%"
+        android:textColor="#38BDF8" android:textSize="15sp" android:textStyle="bold" />
+    <TextView android:id="@+id/tvInfo" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:text="거리 -- | 바람 -- | 보정 1.00"
+        android:textColor="#E5E7EB" android:textSize="11sp"
+        android:layout_marginTop="2dp" android:layout_marginBottom="6dp" />
+    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <Button android:id="@+id/btnShort" android:layout_width="wrap_content"
+            android:layout_height="34dp" android:minWidth="0dp"
+            android:paddingHorizontal="10dp" android:text="짧음(+)" android:textSize="11sp" />
+        <Button android:id="@+id/btnLong" android:layout_width="wrap_content"
+            android:layout_height="34dp" android:minWidth="0dp"
+            android:paddingHorizontal="10dp" android:layout_marginStart="6dp"
+            android:text="김(-)" android:textSize="11sp" />
+        <Button android:id="@+id/btnWindDir" android:layout_width="wrap_content"
+            android:layout_height="34dp" android:minWidth="0dp"
+            android:paddingHorizontal="10dp" android:layout_marginStart="6dp"
+            android:text="바람→" android:textSize="11sp" />
+        <Button android:id="@+id/btnClose" android:layout_width="wrap_content"
+            android:layout_height="34dp" android:minWidth="0dp"
+            android:paddingHorizontal="8dp" android:layout_marginStart="6dp"
+            android:text="✕" android:textSize="11sp" />
+    </LinearLayout>
+</LinearLayout>
